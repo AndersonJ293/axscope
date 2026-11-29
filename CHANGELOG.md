@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `record start` / `record stop <file.mp4|.webm|.gif>` record a tab as video
+  through the page screencast, assembled by ffmpeg with each frame held for
+  as long as it was on screen. Each recording keeps to the tab it started on
+  (`tab=`), so several tabs record at once and the tab in front does not
+  matter; `record status` lists them. While a tab records, its overlay drops
+  the HUD and spotlight and draws a system-style arrow that moves along a
+  gentle curve at a hand's pace.
 - From a terminal, a session with no tabs names the sessions that have them
   (`note: session "default" has no tabs; the tabs are in opencode (3 tabs) —
   AXSCOPE_SESSION=opencode axscope status`), on `status` and on "no tab open":

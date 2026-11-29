@@ -62,6 +62,7 @@ func (a *Agent) routes() map[string]route {
 		"console":  {needsSession: true, handle: a.console},
 		"net":      {needsSession: true, handle: a.net},
 		"shot":     {needsSession: true, handle: a.shot},
+		"record":   {needsSession: true, handle: a.record},
 	}
 }
 

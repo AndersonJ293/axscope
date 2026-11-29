@@ -1,7 +1,7 @@
 // Overlay injected into the page: rendered cursor, click ripple, spotlight and
 // HUD. Built with createElement/CSSOM/adoptedStyleSheets, never innerHTML.
 (() => {
-  const VERSION = 2;
+  const VERSION = 3;
   if (window.__axscope && window.__axscope.__v >= VERSION) return;
   // An older overlay (a daemon upgraded under a live page) steps aside instead of
   // leaving a second cursor behind.
@@ -12,6 +12,9 @@
   const CURSOR_PATH =
     'M5 4.6C5 3.2 6.6 2.4 7.7 3.3L22.3 15.1C23.5 16 22.8 17.9 21.3 17.9H15.1' +
     'C14.5 17.9 13.9 18.2 13.6 18.7L10 23.8C9.1 25.1 7 24.5 7 22.9Z';
+
+  // The system arrow for video: black with a white rim, the tip at (1, 1).
+  const ARROW_PATH = 'M1 1L1 17.6L5.3 13.6L8.1 20.1L11 18.8L8.3 12.5L14.2 12.5Z';
 
   const CSS = `
     .cursor, .ripple, .spotlight, .hud {
@@ -37,6 +40,28 @@
       35%  { transform: rotate(-16deg) scale(.88); }
       100% { transform: rotate(0) scale(1); }
     }
+
+    /* ---- video mode ---- */
+    /* A recording shows only a cursor as the operating system draws it: no
+       brand colours, no HUD, no spotlight; the click is a brief press. */
+    .video .cursor { width: 22px; height: 22px; filter: drop-shadow(0 1px 1.5px rgba(0,0,0,.35)); }
+    .video .cursor svg { transform-origin: 1px 1px; }
+    .video .cursor.press svg { animation: axscope-click 160ms ease-out; }
+    @keyframes axscope-click {
+      0%   { transform: scale(1); }
+      40%  { transform: scale(.86); }
+      100% { transform: scale(1); }
+    }
+    .video .ripple {
+      width: 26px; height: 26px; margin: -13px 0 0 -13px;
+      border: 0; box-shadow: none; background: rgba(0,0,0,.16);
+    }
+    .video .ripple.on { animation: axscope-dot 320ms ease-out; }
+    @keyframes axscope-dot {
+      0%   { opacity: .9; transform: scale(.4); }
+      100% { opacity: 0;  transform: scale(1.3); }
+    }
+    .video .hud, .video .spotlight { display: none !important; }
 
     /* ---- click ripple ---- */
     /* The click is the only attention moment: the cursor sinks and a short ring
@@ -125,6 +150,11 @@
   let rippleTimer = 0;
   let hudEl = null, hudTabs = null, hudLabel = null;
   let visible = true, hudVisible = true;
+  // Video mode is on while a recording runs; window.__axscopeVideo carries it
+  // across a navigation, set before this script rebuilds the overlay or after.
+  let video = !!window.__axscopeVideo;
+  let wrap = null, arrowSvg = null, brandSvg = null;
+  let anim = null;
   // Where the cursor is drawn. A new document starts unplaced; the first move
   // carries the point the previous page left it at, so it does not pop in.
   let placed = false, curX = 0, curY = 0;
@@ -213,6 +243,21 @@
     svg.appendChild(defs);
     svg.appendChild(path);
     cursorEl.appendChild(svg);
+    brandSvg = svg;
+
+    arrowSvg = document.createElementNS(SVGNS, 'svg');
+    arrowSvg.setAttribute('viewBox', '0 0 22 22');
+    arrowSvg.setAttribute('width', '22');
+    arrowSvg.setAttribute('height', '22');
+    arrowSvg.setAttribute('aria-hidden', 'true');
+    const arrow = document.createElementNS(SVGNS, 'path');
+    arrow.setAttribute('d', ARROW_PATH);
+    arrow.setAttribute('fill', '#000000');
+    arrow.setAttribute('stroke', '#ffffff');
+    arrow.setAttribute('stroke-width', '1.2');
+    arrow.setAttribute('stroke-linejoin', 'round');
+    arrowSvg.appendChild(arrow);
+    cursorEl.appendChild(arrowSvg);
 
     hudEl = div('hud');
     const dot = div('dot');
@@ -226,10 +271,12 @@
     hudEl.appendChild(sep);
     hudEl.appendChild(hudLabel);
 
-    root.appendChild(spotEl);
-    root.appendChild(rippleEl);
-    root.appendChild(cursorEl);
-    root.appendChild(hudEl);
+    wrap = div('layer');
+    wrap.appendChild(spotEl);
+    wrap.appendChild(rippleEl);
+    wrap.appendChild(cursorEl);
+    wrap.appendChild(hudEl);
+    root.appendChild(wrap);
 
     docEl.appendChild(host);
     applyVisibility();
@@ -238,6 +285,9 @@
 
   function applyVisibility() {
     if (!cursorEl) return;
+    wrap.classList.toggle('video', video);
+    brandSvg.style.display = video ? 'none' : '';
+    arrowSvg.style.display = video ? '' : 'none';
     cursorEl.style.display = visible ? '' : 'none';
 
     if (spotEl) spotEl.style.display = visible ? '' : 'none';
@@ -264,6 +314,7 @@
       curX = from[0]; curY = from[1]; placed = true;
     }
     const dist = placed ? Math.hypot(x - curX, y - curY) : 0;
+    if (video) return humanGlide(x, y, dist);
     let ms = 0;
     if (visible && max > 0 && dist >= 1 && !reducedMotion()) {
       ms = Math.round(Math.min(max, Math.max(40, 40 + dist / 20)));
@@ -272,6 +323,44 @@
     place(cursorEl, x, y);
     curX = x; curY = y; placed = true;
     return ms;
+  }
+
+  // humanGlide moves along a gentle arc that speeds up and settles, about as
+  // long as a hand takes for that distance (Fitts-like), so a recording reads
+  // as a person using the mouse. The arc bends to one side, chosen by the
+  // direction, so repeated moves do not all curve the same way.
+  function humanGlide(x, y, dist) {
+    if (anim) { anim.cancel(); anim = null; }
+    const x0 = curX, y0 = curY;
+    curX = x; curY = y; placed = true;
+    cursorEl.style.transitionDuration = '0ms';
+    if (dist < 2 || reducedMotion() || !cursorEl.animate) {
+      place(cursorEl, x, y);
+      return 0;
+    }
+    const ms = Math.round(Math.min(950, 260 + 110 * Math.log2(1 + dist / 12)));
+    const side = (x - x0) * (y - y0) >= 0 ? 1 : -1;
+    const bend = Math.min(80, dist * 0.18) * side;
+    const nx = -(y - y0) / dist, ny = (x - x0) / dist;
+    const cx = (x0 + x) / 2 + nx * bend, cy = (y0 + y) / 2 + ny * bend;
+    const steps = Math.max(12, Math.min(40, Math.round(ms / 25)));
+    const frames = [];
+    for (let i = 0; i <= steps; i++) {
+      const e = ease(i / steps);
+      const a = (1 - e) * (1 - e), b = 2 * (1 - e) * e, c = e * e;
+      const px = a * x0 + b * cx + c * x, py = a * y0 + b * cy + c * y;
+      frames.push({ transform: `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)` });
+    }
+    place(cursorEl, x, y);
+    anim = cursorEl.animate(frames, { duration: ms, easing: 'linear' });
+    anim.onfinish = () => { anim = null; };
+    return ms;
+  }
+
+  // ease accelerates quickly and lands slowly, like a hand reaching a target.
+  // Half the distance in the first 35% of the time, the rest decelerating.
+  function ease(u) {
+    return u < 0.35 ? 0.5 * (u / 0.35) ** 2 : 1 - 0.5 * ((1 - u) / 0.65) ** 2;
   }
 
   function ripple(x, y) {
@@ -292,6 +381,7 @@
     ready: build,
     show(value) { visible = !!value; applyVisibility(); },
     hudVisible(value) { hudVisible = !!value; applyVisibility(); },
+    video(value) { video = !!value; if (build()) applyVisibility(); },
     cursor: glide,
     // press glides to the point, then sinks and ripples on arrival: the ring
     // must mark where the click lands, not where the cursor was headed.
