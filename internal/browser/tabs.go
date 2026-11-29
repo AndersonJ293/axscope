@@ -392,3 +392,18 @@ func (s *Session) Select(ctx context.Context, ref string, activate bool) (*Tab, 
 	}
 	return tab, nil
 }
+
+// Ready finds a tab by ref and attaches it if needed, without making it the
+// active one.
+func (s *Session) Ready(ref string) (*Tab, error) {
+	tab, err := s.Find(ref)
+	if err != nil {
+		return nil, err
+	}
+	s.attachIfNeeded(tab)
+	<-tab.ready
+	if tab.initErr != nil {
+		return nil, tab.initErr
+	}
+	return tab, nil
+}

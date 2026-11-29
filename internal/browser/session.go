@@ -81,6 +81,8 @@ type Session struct {
 	// from its iframes'. It is not the tab's id: through the extension a tab
 	// is a browser tab number.
 	mainFrame map[string]string
+	// recs are the running video recordings, by tab.
+	recs map[string]*Recording
 
 	acceptDialogs bool
 	// nextDialog is the action for the next native dialog that is not a
@@ -122,6 +124,7 @@ func NewSession(ctx context.Context, client *cdp.Client, acceptDialogs bool, pre
 		inflight:      make(map[string]map[string]pendingReq),
 		lastActivity:  make(map[string]time.Time),
 		mainFrame:     make(map[string]string),
+		recs:          make(map[string]*Recording),
 		acceptDialogs: acceptDialogs,
 	}
 	s.Observe.Wire(client)

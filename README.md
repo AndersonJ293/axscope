@@ -142,6 +142,8 @@ axscope tabs                         # open tabs (the active one is marked *)
 axscope status                       # session, engine, connection, CDP endpoint, live tabs, refs
 axscope viewport 360x800 mobile=1    # emulates a phone (metrics + touch); --reset restores
 axscope shot /tmp/evidence.png       # capture (with cursor and spotlight)
+axscope record start                 # video of the active tab (tab=2 for another; needs ffmpeg)
+axscope record stop /tmp/demo.mp4    # each tab records on its own, whatever is in front
 axscope script scenario.txt          # the same, one command per line from a file
 ```
 
