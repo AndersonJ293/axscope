@@ -15,7 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`tab=`), so several tabs record at once and the tab in front does not
   matter; `record status` lists them. While a tab records, its overlay drops
   the HUD and spotlight and draws a system-style arrow that moves along a
-  gentle curve at a hand's pace.
+  gentle curve at a hand's pace. A still screen lasts at most `idle=` in the
+  video (0.5s by default, `idle=keep` for real time), and the video is encoded
+  in TV range with BT.709, so players that ignore a full-range flag no longer
+  turn the light tones white.
 - From a terminal, a session with no tabs names the sessions that have them
   (`note: session "default" has no tabs; the tabs are in opencode (3 tabs) —
   AXSCOPE_SESSION=opencode axscope status`), on `status` and on "no tab open":

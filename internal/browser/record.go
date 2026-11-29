@@ -36,7 +36,10 @@ type Recording struct {
 	sid      string
 	dir      string
 	fps      int
-	started  time.Time
+	// maxIdle caps how long one frame stays on screen in the video, so the
+	// stretches where nothing changed are cut; 0 keeps the real time.
+	maxIdle float64
+	started time.Time
 
 	mu      sync.Mutex
 	frames  []recFrame
@@ -78,7 +81,7 @@ func (s *Session) Recordings() []RecordingInfo {
 
 // StartRecording begins capturing the tab. It fails when ffmpeg is missing, so
 // the agent learns it before acting rather than at the end.
-func (s *Session) StartRecording(ctx context.Context, tab *Tab, fps int) (*Recording, error) {
+func (s *Session) StartRecording(ctx context.Context, tab *Tab, fps int, maxIdle time.Duration) (*Recording, error) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		return nil, errors.New("record needs ffmpeg on the PATH (install it with your package manager)")
 	}
@@ -92,7 +95,7 @@ func (s *Session) StartRecording(ctx context.Context, tab *Tab, fps int) (*Recor
 	if err != nil {
 		return nil, err
 	}
-	r := &Recording{TargetID: tab.TargetID, sid: tab.SessionID, dir: dir, fps: fps, started: time.Now()}
+	r := &Recording{TargetID: tab.TargetID, sid: tab.SessionID, dir: dir, fps: fps, maxIdle: maxIdle.Seconds(), started: time.Now()}
 
 	r.off = s.client.On("Page.screencastFrame", func(params json.RawMessage, sid string) {
 		if sid != r.sid {
@@ -198,7 +201,7 @@ func (s *Session) StopRecording(ctx context.Context, targetID, path string) (int
 	// when the screen changes, so a still ending would otherwise be cut.
 	last := frames[len(frames)-1]
 	end := last.at + time.Since(last.wall).Seconds()
-	list, total := concatList(frames, end)
+	list, total := concatList(frames, end, r.maxIdle)
 	listPath := filepath.Join(r.dir, "frames.txt")
 	if err := os.WriteFile(listPath, []byte(list), 0o644); err != nil {
 		return 0, 0, err
@@ -221,7 +224,7 @@ func (s *Session) StopRecording(ctx context.Context, targetID, path string) (int
 // concatList writes ffmpeg's concat demuxer list: each frame held until the
 // next one, the last until end. The last file is repeated, without a duration,
 // as the demuxer asks, or its duration is dropped.
-func concatList(frames []recFrame, end float64) (string, float64) {
+func concatList(frames []recFrame, end, maxIdle float64) (string, float64) {
 	var b strings.Builder
 	b.WriteString("ffconcat version 1.0\n")
 	total := 0.0
@@ -234,6 +237,9 @@ func concatList(frames []recFrame, end float64) (string, float64) {
 		if d < 0.001 {
 			d = 0.001
 		}
+		if maxIdle > 0 && d > maxIdle {
+			d = maxIdle
+		}
 		total += d
 		fmt.Fprintf(&b, "file '%s'\nduration %.6f\n", filepath.Base(f.path), d)
 	}
@@ -245,11 +251,17 @@ func concatList(frames []recFrame, end float64) (string, float64) {
 // fitted to the first one's size (a resize mid-recording keeps one size) with
 // even sides, which h264 requires.
 func ffmpegArgs(list, out string, fps, w, h int) []string {
-	fit := "scale=trunc(iw/2)*2:trunc(ih/2)*2"
+	// The JPEG frames are full range. Most players (browsers, phones,
+	// messaging apps) ignore a full-range flag in H.264 and read it as TV
+	// range, which pushes every light tone to white; converting to TV range
+	// with BT.709 and tagging it plays the same everywhere.
+	const color = "in_range=pc:out_range=tv:out_color_matrix=bt709"
+	fit := "scale=trunc(iw/2)*2:trunc(ih/2)*2:" + color
 	if w > 0 && h > 0 {
 		w, h = w/2*2, h/2*2
-		fit = fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:white,setsar=1", w, h, w, h)
+		fit = fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=decrease:%s,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:white,setsar=1", w, h, color, w, h)
 	}
+	tags := []string{"-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"}
 	args := []string{"-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", list}
 	switch strings.ToLower(filepath.Ext(out)) {
 	case ".gif":
@@ -257,11 +269,13 @@ func ffmpegArgs(list, out string, fps, w, h int) []string {
 			fmt.Sprintf("fps=%d,%s,split[a][b];[a]palettegen[p];[b][p]paletteuse", min(fps, 15), fit),
 			out)
 	case ".webm":
-		return append(args, "-vf", fmt.Sprintf("fps=%d,%s", fps, fit),
-			"-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "32", "-pix_fmt", "yuv420p", out)
+		args = append(args, "-vf", fmt.Sprintf("fps=%d,%s,format=yuv420p", fps, fit),
+			"-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "32")
+		return append(append(args, tags...), out)
 	default:
-		return append(args, "-vf", fmt.Sprintf("fps=%d,%s", fps, fit),
-			"-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", out)
+		args = append(args, "-vf", fmt.Sprintf("fps=%d,%s,format=yuv420p", fps, fit),
+			"-c:v", "libx264", "-preset", "medium", "-crf", "20", "-movflags", "+faststart")
+		return append(append(args, tags...), out)
 	}
 }
 

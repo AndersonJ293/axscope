@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,7 +22,11 @@ func (a *Agent) record(ctx context.Context, sess *browser.Session, req protocol.
 		if err != nil {
 			return protocol.Fail(err)
 		}
-		if _, err := sess.StartRecording(ctx, tab, req.Int("fps", 30)); err != nil {
+		idle, err := recordIdle(req.String("idle"))
+		if err != nil {
+			return protocol.Fail(err)
+		}
+		if _, err := sess.StartRecording(ctx, tab, req.Int("fps", 30), idle); err != nil {
 			return protocol.Fail(err)
 		}
 		return ok(fmt.Sprintf("ok: recording tab %s (stop with `record stop <file.mp4> tab=%s`)",
@@ -87,4 +92,20 @@ func (a *Agent) stopTarget(sess *browser.Session, ref string) (string, error) {
 		return "", fmt.Errorf("%d tabs are recording; name one with tab=", len(recs))
 	}
 	return tab.TargetID, nil
+}
+
+// recordIdle reads idle=: how long a still screen may last in the video
+// (seconds, 0.5 by default), or keep for the real time.
+func recordIdle(v string) (time.Duration, error) {
+	switch v {
+	case "":
+		return 500 * time.Millisecond, nil
+	case "keep", "0":
+		return 0, nil
+	}
+	sec, err := strconv.ParseFloat(strings.TrimSuffix(v, "s"), 64)
+	if err != nil || sec < 0 {
+		return 0, fmt.Errorf("idle= takes seconds (0.5) or keep, not %q", v)
+	}
+	return time.Duration(sec * float64(time.Second)), nil
 }
